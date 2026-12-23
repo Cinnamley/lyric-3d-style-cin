@@ -63,11 +63,11 @@ aside{display:flex;flex-direction:column;min-width:0;min-height:0;position:relat
 .styles button[aria-pressed=true] .tile{border-color:#c6aaff;box-shadow:0 0 0 1px #c6aaff}
 .tile svg{display:none;background:var(--violet);color:#1c1229;position:absolute;top:5px;right:5px;width:15px;height:15px;padding:2px;stroke-width:3;border-radius:100%}
 .styles button[aria-pressed=true] svg{display:block}
-.controlset{flex:1.45}
+.controlset{flex:1.92}
 .rangeLabel{font-size:13px;color:#e4e2ec;font-weight:495;gap:9px}
 .rangeLabel svg{width:17px;height:17px;color:#b6b4c3}
 .rangeLabel output{margin-left:auto;color:#c1a6ff;font-variant-numeric:tabular-nums;font-weight:535;font-size:12px}
-.controlset input{margin-top:6px}
+.controlset input{margin-top:3px}
 input[type=range]{--fill:0%;width:100%;height:16px;display:block;margin-inline:0;margin-bottom:0;background:linear-gradient(to right,var(--violet) var(--fill),#393941 var(--fill)) center / 100% 4px no-repeat;appearance:none;border:0;border-radius:4px}
 input[type=range]::-webkit-slider-thumb{appearance:none;background:#c4a8ff;border-radius:50%;width:13px;height:13px;box-shadow:0 1px 4px #0005}
 input[type=range]::-moz-range-thumb{background:#c4a8ff;border:0;width:13px;height:13px;border-radius:50%}
@@ -111,7 +111,16 @@ time{font-size:12px;color:#b7b5c6;font-variant-numeric:tabular-nums;min-width:30
 #lyrics{padding-block:18px;gap:14px;overflow:hidden}
 #lyrics button.outline{height:35px;flex:1;font-size:12px}
 #lyrics button svg{width:15px}
-#source{font-size:12px;color:var(--dim)}
+#source{font-size:12px;color:var(--dim);overflow-wrap:anywhere}
+#lyrics #saveLrc{flex:0 0 35px;padding:0}
+#timing{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;color:var(--violet);font-size:12px}
+#timing label{display:flex;gap:5px;align-items:center;cursor:pointer;color:#dad6e5}
+#align{accent-color:var(--violet);margin:0;cursor:pointer}
+#lines .phrase{min-width:0;overflow-wrap:anywhere}
+#lines .phrase span{transition:color .09s,text-shadow .09s}
+#lines .active .phrase span{color:#b5a4cd}
+#lines .active .phrase .singing,#lines .phrase span:hover{color:#fff;text-shadow:0 0 9px #b78affaa}
+#lines .active .phrase .singing{text-decoration:underline;text-decoration-color:var(--violet);text-underline-offset:4px}
 #lines{flex:1;height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#44434c transparent}
 #lyrics{position:relative}
 #lines button{display:flex;width:100%;justify-content:flex-start;text-align:left;padding:11px 7px;white-space:normal;line-height:1.5;font-size:13px;color:#cac9d2;border-radius:6px}
@@ -136,3 +145,5 @@ progress{width:100%;accent-color:var(--violet)}
  .glass{top:9px;right:9px;height:29px;min-width:29px}.ratio{left:9px;right:auto;font-size:11px;padding:0 6px}.ratio svg:first-child{display:none}#stage,aside,.player{border-radius:13px}.styles{gap:10px}.tile{height:56px}main{padding:14px 0}
 }
 @media(max-width:380px){nav button svg,#cover{display:none}.content{padding-inline:14px}}
+#renderMode{position:static;opacity:1;display:block;height:42px;padding:8px;margin-top:8px;background:var(--bg);border:1px solid var(--line);border-radius:8px}
+.styles{grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}

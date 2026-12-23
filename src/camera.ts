@@ -1,5 +1,5 @@
-import { Euler, Vector3 } from 'three'
-import { clamp, Ctx, tau } from './art'
+import { Euler, Quaternion, Vector3 } from 'three'
+import { Ctx, tau } from './art'
 
 const {sin,cos}=Math
 
@@ -19,21 +19,28 @@ export class Camera {
   x:number
   y:number
   zoom:number
-  private angles:Euler
+  private rotation:Quaternion
   private offset=new Vector3()
   private tmp=new Vector3()
-  constructor(t:number,motion:number,pan:number,beat:number){
-    this.roll=rollAt(t)*motion
+  constructor(t:number,motion:number,pan:number,beat:number,softness:number,drop=0,energy=0){
+    // Symmetric filtering keeps the camera in phase with the music.
+    const radius=.47*softness
+    this.roll=(rollAt(t-radius)+2*rollAt(t)+rollAt(t+radius))*.25*motion
     this.x=motion*(61*sin(t*1.32)+28*sin(t*.53)+37*pan)
     this.y=motion*(36*sin(t*.87)+18*sin(t*1.88))
-    this.zoom=1+motion*(.094*sin(t*1.21)-.063*sin(t*.76)+.052*beat)
-    this.angles=new Euler(motion*(.21*sin(t*.89)+.09*sin(t*1.71)),motion*(.27*sin(t*1.08)+pan*.09),this.roll,'ZYX')
+    this.zoom=1+motion*(.094*sin(t*1.21)-.063*sin(t*.76)+(.045-.022*softness)*beat)
+    // A continuous dolly and banking path across line changes.
+    this.x+=motion*(40+42*energy)*sin(.61*t+.35*sin(t*.39))
+    this.y+=motion*23*cos(.72*t)
+    this.roll=this.roll*.67+.15*motion*sin(.55*t)
+    this.zoom+=motion*(drop*.125+.035*cos(.66*t))
+    this.rotation=new Quaternion().setFromEuler(new Euler(motion*(.21*sin(t*.89)+.09*sin(t*1.71)),motion*(.27*sin(t*1.08)+pan*.09),this.roll,'ZYX'))
   }
   origin(x:number,y:number,z:number){
     this.offset.set(x,y,z)
   }
   project(x:number,y:number,z:number){
-    const v=this.tmp.set(x,y,z).add(this.offset).applyEuler(this.angles)
+    const v=this.tmp.set(x,y,z).add(this.offset).applyQuaternion(this.rotation)
     const scale=1180*this.zoom/Math.max(460,1180+v.z)
     return {x:this.x+v.x*scale,y:this.y+v.y*scale,scale,z:v.z}
   }

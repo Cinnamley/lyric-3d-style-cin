@@ -1,19 +1,22 @@
+import {render60} from './export'
 import './style.css'
 import {createIcons,FolderOpen,Download,Proportions,ChevronDown,Maximize,Minimize,
   SlidersHorizontal,Captions,RotateCcw,Headphones,Search,Pencil,SkipBack,Play,Pause,SkipForward,
-  Volume2,VolumeX,X,Check,Orbit,Sun,ScanLine} from 'lucide'
+  Volume2,VolumeX,X,Check,Orbit,Waves,Sun,ScanLine} from 'lucide'
 import {clamp,cover,thumbnail} from './art'
 import {Director,defaults,fx} from './motion'
-import {Features,Song,sample,identify,lookup,parseLrc,clock,stamp} from './track'
+import {Playhead} from './easing'
+import {Features,Song,sample,identify,lookup} from './track'
+import {parseLrc,clock,formatLrc,timeLyrics,type TimedCue} from './lyrics'
 
 const icons={FolderOpen,Download,Proportions,ChevronDown,Maximize,Minimize,
  SlidersHorizontal,Captions,RotateCcw,Headphones,Search,Pencil,SkipBack,Play,Pause,SkipForward,
- Volume2,VolumeX,X,Check,Orbit,Sun,ScanLine}
+ Volume2,VolumeX,X,Check,Orbit,Waves,Sun,ScanLine}
 const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T
 const input=(id:string)=>$<HTMLInputElement>(id)
 const button=(id:string)=>$<HTMLButtonElement>(id)
 const canvas=(id:string)=>$<HTMLCanvasElement>(id)
-const set=(id:string,str:string)=>{$(id).textContent=str}
+const set=(id:string,str:string)=>{const el=$(id);if(el.textContent!==str)el.textContent=str}
 function icon(id:string,name:string){
   $(id).innerHTML='<i data-lucide="'+name+'"></i>'
   createIcons({icons,root:$(id)})
@@ -33,10 +36,12 @@ source.connect(dry).connect(mix)
 source.connect(spatializer).connect(wet).connect(mix)
 mix.connect(monitor).connect(ctx.destination)
 let song:Song=sample(),features:Features|undefined,active=-2,muted=false,version=0
+let timed:TimedCue[]=[],singing:Element|undefined
 let lyricsVersion=0,ready=false,raf=0,recording=false
+let pcm:AudioBuffer|undefined
 const sampleUrl='./sample.mp3'
-const sliderKeys=['motion','glow','crt'] as const
-const styles=['Flow','Orbit','Glitch']
+const sliderKeys=['motion','smoothness','glow','crt'] as const
+const styles=['Flow','Orbit','Glitch','Cinema']
 styles.forEach((label,i)=>{
   const btn=document.createElement('button')
   btn.innerHTML='<span class="tile"><canvas width="300" height="194"></canvas><i data-lucide="check"></i></span>'+label
@@ -45,8 +50,8 @@ styles.forEach((label,i)=>{
 })
 sliderKeys.forEach((key,i)=>{
   const label=document.createElement('label')
-  label.innerHTML='<span class="rangeLabel"><i data-lucide="'+['orbit','sun','scan-line'][i]+'"></i>'+
-    ['Chuyển động','Độ phát sáng','Nhiễu CRT'][i]+'<output id="'+key+'Val"></output></span><input id="'+key+'" type="range">'
+  label.innerHTML='<span class="rangeLabel"><i data-lucide="'+['orbit','waves','sun','scan-line'][i]+'"></i>'+
+    ['Chuyển động','Độ mượt','Độ phát sáng','Nhiễu CRT'][i]+'<output id="'+key+'Val"></output></span><input id="'+key+'" type="range">'
   $('controls').append(label)
   input(key).oninput=()=>{fx[key]=+input(key).value;syncFx()}
 })
@@ -72,18 +77,49 @@ $('reset').onclick=()=>{Object.assign(fx,defaults);syncFx()}
 function tab(lyrics:boolean){
   $('fx').hidden=lyrics;$('lyrics').hidden=!lyrics
   $('fxTab').setAttribute('aria-pressed',String(!lyrics));$('textTab').setAttribute('aria-pressed',String(lyrics))
+  $('lines').children[active]?.classList.remove('active')
   active=-2;render()
 }
 $('fxTab').onclick=()=>tab(false);$('textTab').onclick=()=>tab(true)
 function updateLines(){
-  set('source',song.source);$('lines').replaceChildren();active=-2
-  for(const cue of song.cues){
+  timed=timeLyrics(song.cues,song.duration,input('align').checked?features?.onsets:undefined)
+  set('source',song.source);$('lines').replaceChildren();active=-2;singing=undefined
+  let original=0,estimated=0,adjusted=0
+  for(const cue of timed){
     const b=document.createElement('button'),time=document.createElement('time')
-    time.textContent=clock(cue.time);b.append(time,cue.text||'♪');b.onclick=()=>seek(cue.time)
+    const phrase=document.createElement('span')
+    phrase.className='phrase'
+    for(const word of cue.spans){
+      if(word.source==='lrc')original++
+      else estimated++
+      if(word.source==='audio')adjusted++
+      const token=document.createElement('span')
+      token.textContent=word.text
+      const source=word.source==='lrc'?'Mốc gốc':word.source==='audio'?'Căn theo âm thanh':'Ước lượng'
+      token.title=word.start.toFixed(3)+' s · '+source
+      token.onclick=e=>{e.stopPropagation();seek(word.start)}
+      if(word.space)phrase.append(' ')
+      phrase.append(token)
+    }
+    if(!cue.spans.length)phrase.textContent=cue.text||'♪'
+    time.textContent=clock(cue.time);b.append(time,phrase);b.onclick=()=>seek(cue.time)
     $('lines').append(b)
   }
+  $('timing').hidden=!original&&!estimated
+  button('saveLrc').disabled=!original&&!estimated
+  input('align').parentElement!.hidden=!estimated||!features
+  set('syncInfo',original?(estimated?'Gốc + ước lượng':'Mốc từng từ có sẵn'):'Ước lượng từng từ')
+  $('syncInfo').title=original+' mốc gốc · '+estimated+' mốc ước lượng · '+adjusted+' mốc được chỉnh theo âm thanh'
   set('title',song.title);set('artist',song.artist||'Chưa rõ nghệ sĩ')
   render()
+}
+input('align').onchange=updateLines
+$('saveLrc').onclick=()=>{
+  const a=document.createElement('a')
+  a.href=URL.createObjectURL(new Blob([formatLrc(timed,true)],{type:'text/plain;charset=utf-8'}))
+  a.download=(song.title||'Orbita')+' - Orbita.lrc'
+  a.click()
+  setTimeout(()=>URL.revokeObjectURL(a.href),60000)
 }
 function drawWave(){
   const wave=canvas('wave'),c=wave.getContext('2d')!
@@ -104,12 +140,38 @@ function drawWave(){
   $('played').style.mask='url('+wave.toDataURL()+') 0 0 / 100% 100%'
 }
 new ResizeObserver(drawWave).observe($('seek'))
-function render(){
+const playhead=new Playhead()
+let outputWidth=screen.width,outputHeight=screen.height,previewScale=1
+let frameStart=0,frameCount=0,lastDraw=-1
+function resizePreview(){
+  const scale=recording||audio.paused?1:previewScale
+  const w=Math.round(outputWidth*scale),h=Math.round(outputHeight*scale)
+  if(screen.width!==w||screen.height!==h){screen.width=w;screen.height=h}
+}
+function adaptPreview(ms:number){
+  if(recording||document.hidden||audio.seeking){frameStart=0;return}
+  if(!frameStart){frameStart=ms;frameCount=0;return}
+  const elapsed=ms-frameStart
+  frameCount++
+  if(elapsed<900)return
+  const average=elapsed/frameCount
+  // Change only after a sustained slowdown. Separate thresholds and a
+  // larger recovery window keep the renderer from oscillating.
+  if(average>23&&previewScale>.625){
+    previewScale=average>36 ? .625:Math.max(.625,previewScale-.1875)
+  }else if(average<17.4&&previewScale<1){
+    if(elapsed<6000)return
+    previewScale=Math.min(1,previewScale+.1875)
+  }
+  frameStart=0
+  resizePreview()
+}
+function render(time=audio.currentTime){
   if(!ready)return
-  const time=audio.currentTime
-  const i=song.cues.findLastIndex(line=>line.time<=time+.0001)
-  const meter=features?.get(time)??{beat:0,pan:0}
-  director.draw(time,meter,song.cues,i,song.title,song.duration)
+  lastDraw=time
+  const i=timed.findLastIndex(line=>line.time<=time+.000001)
+  const meter=features?.get(time,fx.smoothness/100)??{beat:0,pan:0,drop:0,energy:0}
+  director.draw(time,meter,timed,song.title,song.duration,features?.accents.drops)
   if(fx.spatial&&ctx.state==='running'){
     const x=clamp(meter.pan*1.75+Math.sin(time*1.2)*.38,-1,1)
     spatializer.positionX.setTargetAtTime(x,ctx.currentTime,.055)
@@ -124,6 +186,15 @@ function render(){
     if(line&&!$('lyrics').hidden&&!lines.matches(':hover'))lines.scrollTo({top:line.offsetTop-lines.offsetTop-lines.clientHeight*.4,behavior:'smooth'})
     active=i
   }
+  if(!$('lyrics').hidden){
+    const word=timed[i]?.spans.findIndex(w=>time+.000001>=w.start&&time+.000001<w.end)??-1
+    const token=word<0?undefined:$('lines').children[i]?.lastElementChild?.children[word]
+    if(singing!==token){
+      singing?.classList.remove('singing')
+      token?.classList.add('singing')
+      singing=token
+    }
+  }
   set('time',clock(time));input('scrub').value=String(time)
   $('seek').style.setProperty('--played',(time/song.duration*100)+'%')
   if(recording){
@@ -131,12 +202,17 @@ function render(){
     set('counter',clock(time)+' / '+clock(song.duration))
   }
 }
-function loop(){
-  render()
+function loop(ms:number){
+  if(audio.paused)return
+  adaptPreview(ms)
+  if(audio.seeking||audio.readyState<3)playhead.reset()
+  const time=playhead.sample(ms,audio.currentTime,audio.playbackRate)
+  render(Math.min(time,song.duration))
   raf=requestAnimationFrame(loop)
 }
 function syncPlay(){
   cancelAnimationFrame(raf)
+  playhead.reset();frameStart=0;resizePreview()
   for(const id of ['play','bigplay']){
     icon(id,audio.paused?'play':'pause')
     $(id).setAttribute('aria-label',audio.paused?'Phát':'Tạm dừng')
@@ -146,7 +222,12 @@ function syncPlay(){
   else stage.classList.remove('idle')
 }
 audio.onplay=syncPlay;audio.onpause=syncPlay
-audio.onseeked=render
+audio.onseeked=()=>{
+  playhead.reset()
+  if(audio.paused&&Math.abs(lastDraw-audio.currentTime)>.00001)render()
+}
+audio.onratechange=()=>playhead.reset()
+document.addEventListener('visibilitychange',()=>{playhead.reset();frameStart=0})
 async function toggle(){
   if(!audio.src){input('music').click();return}
   if(recording)return
@@ -157,6 +238,7 @@ async function toggle(){
 for(const id of ['play','bigplay','screen'])$(id).onclick=toggle
 function seek(time:number){
   if(recording)return
+  playhead.reset()
   audio.currentTime=clamp(time,0,song.duration);render()
 }
 input('scrub').oninput=()=>seek(+input('scrub').value)
@@ -175,7 +257,7 @@ $('speed').onchange=()=>{audio.playbackRate=+input('speed').value;set('rate',aud
 $('format').onchange=()=>{
   const ratio=input('format').value;set('aspect',ratio)
   const [w,h]=({'16:9':[1280,720],'9:16':[720,1280],'1:1':[960,960],'4:3':[960,720]} as Record<string,number[]>)[ratio]
-  screen.width=w;screen.height=h;render()
+  outputWidth=w;outputHeight=h;resizePreview();render()
 }
 $('expand').onclick=()=>document.fullscreenElement?document.exitFullscreen():stage.requestFullscreen()
 document.onfullscreenchange=()=>icon('expand',document.fullscreenElement?'minimize':'maximize')
@@ -198,16 +280,17 @@ async function loadAudio(url:string,file?:File){
   audio.pause()
   const last=audio.src
   if(last.startsWith('blob:'))URL.revokeObjectURL(last)
-  features=undefined
+  pcm=undefined;features=undefined;previewScale=1;resizePreview();playhead.reset()
   canvas('wave').getContext('2d')!.clearRect(0,0,canvas('wave').width,canvas('wave').height)
   $('played').style.mask='none'
   song=file?{title:file.name,artist:'',cues:[],duration:1,source:'Đang đọc nhạc…'}:sample()
   audio.src=url;audio.playbackRate=+input('speed').value
   audio.onloadedmetadata=()=>{
     if(id!==version)return
+    if(!Number.isFinite(audio.duration)||features)return
     song.duration=audio.duration
     input('scrub').max=String(song.duration);set('total',clock(song.duration))
-    render()
+    updateLines()
   }
   audio.onerror=()=>toast('Không mở được nhạc. Hãy chọn tệp MP3 hoặc WAV hợp lệ.')
   updateLines();syncFx()
@@ -219,14 +302,13 @@ async function loadAudio(url:string,file?:File){
     if(id!==version)return
     song.duration=data.duration
     input('scrub').max=String(song.duration);set('total',clock(song.duration))
-    features=new Features(data);drawWave();syncFx()
-    if(tags&&revision===lyricsVersion){
-      if(/all the time/i.test(tags.title)&&/femtanyl/i.test(tags.artist)&&Math.abs(data.duration-169.273)<.35){
-        song=sample();updateLines()
-      }else{
-        Object.assign(song,tags);updateLines();findLyrics(tags.artist,tags.title,true)
-      }
-    }
+    pcm=data;features=new Features(data);drawWave()
+    const auto=tags&&revision===lyricsVersion
+    const known=auto&&/all the time/i.test(tags.title)&&/femtanyl/i.test(tags.artist)&&Math.abs(data.duration-169.273)<.35
+    if(known)song={...sample(),duration:data.duration}
+    else if(auto)Object.assign(song,tags)
+    updateLines();syncFx()
+    if(auto&&!known)findLyrics(tags.artist,tags.title,true)
   }catch{if(id===version)toast('Không phân tích được âm thanh. Hãy thử tệp MP3 hoặc WAV.')}
 }
 async function findLyrics(artist:string,title:string,automatic:boolean){
@@ -268,24 +350,42 @@ $('search').onclick=()=>{
   input('by').value=song.artist;input('name').value=song.title
 }
 $('edit').onclick=()=>{
-  dialog('Chỉnh lời bài hát','<p>Mỗi dòng bắt đầu bằng [phút:giây.phần trăm]. Bạn có thể dán lời hoặc mở tệp LRC.</p><input type="file" id="lrc" accept=".lrc,.txt"><textarea id="raw" aria-label="Lời đồng bộ" placeholder="[00:09.40] …" spellcheck="false"></textarea><label>Dịch thời gian (giây, số dương để hiện muộn hơn)<input id="offset" type="number" value="0" step="0.01"></label><p id="error"></p>','Áp dụng',()=>{
-    const cues=parseLrc(input('raw').value).map(c=>({...c,time:c.time+Number(input('offset').value)})).filter(c=>c.time>=0&&c.time<song.duration)
+  dialog('Chỉnh lời bài hát','<p>Dán hoặc mở tệp LRC. Dùng [00:02.50] cho cả câu và &lt;00:02.80&gt; trước từng từ. Orbita tự căn các từ còn thiếu mốc.</p><input type="file" id="lrc" accept=".lrc,.txt"><textarea id="raw" aria-label="Lời đồng bộ" placeholder="[00:09.40] …" spellcheck="false"></textarea><label>Dịch thời gian (giây, số dương để hiện muộn hơn)<input id="offset" type="number" value="0" step="0.01"></label><p id="error"></p>','Áp dụng',()=>{
+    const cues=parseLrc(input('raw').value,Number(input('offset').value)).filter(c=>c.time<song.duration)
     if(!cues.length){set('error','Cần ít nhất một dòng có mốc thời gian trong bài.');return}
     lyricsVersion++;song.cues=cues;song.source='Lời tùy chỉnh · '+cues.length+' mốc';updateLines();modal.close()
   })
-  input('raw').value=song.cues.map(c=>stamp(c.time)+' '+c.text).join('\n')
+  input('raw').value=formatLrc(song.cues)
   input('lrc').onchange=async()=>{const f=input('lrc').files?.[0];if(f)input('raw').value=await f.text()}
 }
 $('export').onclick=()=>{
   const mp4='video/mp4;codecs=avc1.42001f,mp4a.40.2'
   const format=window.MediaRecorder&&[mp4,'video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'].find(m=>MediaRecorder.isTypeSupported(m))
-  if(!format||!screen.captureStream){toast('Trình duyệt này chưa hỗ trợ xuất video. Hãy mở bằng Chrome hoặc Edge.');return}
-  const ext=format.includes('mp4')?'mp4':'webm'
-  dialog('Xuất video','<p>'+screen.width+' × '+screen.height+' · '+ext.toUpperCase()+' · '+clock(song.duration)+'</p><p>Video được ghi từ đầu bài ở tốc độ 1×. Giữ tab này ở phía trước cho đến khi ghi xong. Âm lượng nghe thử không ảnh hưởng tới tệp xuất.</p><progress id="progress" hidden max="1" value="0"></progress><p id="counter"></p>','Bắt đầu',async()=>{
+  if(!audio.src){input('music').click();return}
+  const offline=pcm&&window.VideoEncoder&&window.AudioEncoder
+  if(!offline&&(!format||!screen.captureStream)){toast('Trình duyệt này chưa hỗ trợ xuất video. Hãy mở bằng Chrome hoặc Edge.');return}
+  const ext=format&&format.includes('mp4')?'mp4':'webm'
+  const mode='<label>Chế độ xuất<select id="renderMode">'+(offline?'<option value="60">60 FPS · WebM · Từng khung hình</option>':'')+(format&&typeof screen.captureStream==='function'?'<option value="30">30 FPS · '+ext.toUpperCase()+' · Trực tiếp</option>':'')+'</select></label>'
+  dialog('Xuất video','<p>'+outputWidth+' × '+outputHeight+' · '+clock(song.duration)+'</p>'+mode+'<p>60 FPS dùng âm thanh stereo gốc và có thể mất nhiều thời gian. Chọn 30 FPS để ghi trực tiếp với Spatial Audio. Giữ tab mở khi xuất.</p><progress id="progress" hidden max="1" value="0"></progress><p id="counter"></p>','Bắt đầu',async()=>{
     if(recording)return
     const resume=audio.currentTime,rate=audio.playbackRate
     audio.pause()
-    recording=true;$('submit').hidden=true;$('progress').hidden=false;set('cancel','Dừng xuất')
+    recording=true;resizePreview();$('submit').hidden=true;$('progress').hidden=false;set('cancel','Dừng xuất')
+    input('renderMode').disabled=true
+    if(input('renderMode').value==='60'&&pcm){
+      const controller=new AbortController(),lines=timed,title=song.title,duration=song.duration,analysis=features
+      cancel=()=>controller.abort()
+      try{
+        const blob=await render60(screen,pcm,t=>director.draw(t,analysis!.get(t,fx.smoothness/100),lines,title,duration,analysis!.accents.drops),controller.signal,n=>{
+          $<HTMLProgressElement>('progress').value=n;set('counter',Math.floor(n*100)+'%')
+        })
+        const a=document.createElement('a')
+        a.href=URL.createObjectURL(blob);a.download=title+' - Orbita 60fps.webm';a.click()
+        setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+      }catch{if(!controller.signal.aborted)toast('Không mã hóa được 60 FPS. Hãy thử chế độ ghi trực tiếp.')}
+      finally{recording=false;modal.close();seek(resume)}
+      return
+    }
     const audioTrack=ctx.createMediaStreamDestination()
     mix.connect(audioTrack)
     const stream=screen.captureStream(30)

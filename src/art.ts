@@ -44,7 +44,7 @@ export function cover(c:Ctx){
 export function thumbnail(c:Ctx,style:number){
   const rng=random(120)
   c.fillStyle='#06050b';c.fillRect(0,0,300,194)
-  halo(c,150,93,166,['#451893a6','#6646939e','#7637c382'][style])
+  halo(c,150,93,166,['#451893a6','#6646939e','#7637c382','#6337a5c0'][style])
   for(let i=0;i<100;i++)disc(c,300*rng(),194*rng(),rng()*1.7,'#ded6ffa1')
   c.save();c.translate(150,97)
   c.shadowBlur=12;c.shadowColor='#a988ff'
@@ -63,6 +63,13 @@ export function thumbnail(c:Ctx,style:number){
       c.beginPath();c.ellipse(0,0,95+i*9,24+i*6,i*.32-.35,0,tau);c.stroke()
     }
     disc(c,0,0,19,'#dfc7ff');flare(c,0,0,48);flare(c,90,-18,14)
+  }else if(style===3){
+    c.rotate(-.39)
+    for(let j=0;j<7;j++){
+      c.strokeStyle='rgba(220,197,255,'+(1-j*.11)+')';c.lineWidth=3
+      c.beginPath();c.ellipse(-35+j*14,0,67-j*8,88-j*10,0,0,tau);c.stroke()
+    }
+    flare(c,48,0,32)
   }else{
     c.font='132px "Instrument Serif",serif';c.textAlign='center'
     for(const [x,color] of [[-6,'#f72d8c'],[6,'#347aff'],[0,'#faf2ff']] as const){
@@ -94,11 +101,12 @@ export function sky(c:Ctx,w:number,h:number,t:number,drift:number,pulse:number,g
   halo(c,0,0,390,'rgba(77,36,148,'+(.067*glow)+')')
   c.restore()
   c.rotate(view.roll)
+  const side=Math.hypot(w,h)
   for(const star of stars){
     const d=(star.z+t*.035*drift)%1
     const scale=(.87+1.04*d)*(1+(view.zoom-1)*d)
-    const side=Math.hypot(w,h)
     const x=star.x*side*scale+view.x*d*.66,y=star.y*side*scale+view.y*d*.66
+    if(Math.abs(x)>side*.32+20||Math.abs(y)>side*.51+20)continue
     const flicker=.7+Math.sin(t*1.9+star.phase)*.28
     c.globalAlpha=clamp(Math.min(d,1-d)*14)*flicker
     const r=star.r*(1+pulse*.2)*(2+d*2.6)*(.93+.32*glow)

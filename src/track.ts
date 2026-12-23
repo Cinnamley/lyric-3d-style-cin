@@ -1,22 +1,8 @@
+import {rhythm} from './rhythm'
 import {clamp} from './art'
-export type Cue={time:number,text:string}
-export type Meter={beat:number,pan:number}
+import {clock,hasWordList,providerCues,type Cue} from './lyrics'
+export type Meter={beat:number,pan:number,drop:number,energy:number}
 export type Song={artist:string,title:string,duration:number,source:string,cues:Cue[]}
-export const clock=(s:number)=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0')
-export const stamp=(s:number)=>'['+clock(Math.round(s*100)/100).padStart(5,'0')+'.'+String(Math.round(s*100)%100).padStart(2,'0')+']'
-export function parseLrc(raw:string){
-  const shift=Number(raw.match(/\[offset:\s*([+-]?\d+)\]/i)?.[1]||0)/1000
-  const cues:Cue[]=[]
-  for(const line of raw.split(/\r?\n/)){
-    const tags=[...line.matchAll(/\[(\d+):(\d\d(?:[.:]\d+)?)\]/g)]
-    const text=line.slice(line.lastIndexOf(']')+1).replace(/<\d+:[\d.]+>/g,'').trim()
-    for(const tag of tags){
-      const time=+tag[1]*60+Number(tag[2].replace(':','.'))-shift
-      cues.push({time:Math.max(0,time),text})
-    }
-  }
-  return cues.sort((a,b)=>a.time-b.time)
-}
 export function sample():Song{
   const cues:Cue[]=[]
   const at=(time:number,text:string)=>cues.push({time,text})
@@ -55,21 +41,23 @@ export async function lookup(artist:string,title:string,duration:number,automati
   if(artist)search.set('artist_name',artist)
   const res=await fetch('https://lrclib.net/api/search?'+search,{signal:AbortSignal.timeout(12000)})
   if(!res.ok)throw Error('LRCLIB tạm thời không phản hồi.')
-  type Match={duration:number,artistName:string,trackName:string,syncedLyrics:string}
+  type Match={duration:number,artistName:string,trackName:string,syncedLyrics?:string,lyricsfile?:string}
   const all:Match[]=await res.json()
   const normalize=(s:string)=>s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'')
+  const rank=(m:Match)=>Math.abs(m.duration-duration)-(/<\d+:\d+/.test(m.syncedLyrics??'')||hasWordList(m.lyricsfile)?0.25:0)
   const matches=all.filter(m=>{
-    if(!m.syncedLyrics)return false
+    if(!m.syncedLyrics&&!m.lyricsfile)return false
     if(!automatic)return true
     const close=Math.abs(m.duration-duration)<=Math.min(6,Math.max(2,duration*.025))
     const sameArtist=!artist||normalize(m.artistName).includes(normalize(artist))
     return close&&sameArtist&&normalize(m.trackName)===normalize(title)
-  }).sort((a,b)=>Math.abs(a.duration-duration)-Math.abs(b.duration-duration))
-  const best=matches[0]
-  if(!best)throw Error('Chưa có lời đồng bộ. Bạn có thể nhập tệp LRC hoặc chỉnh lời thủ công.')
-  const cues=parseLrc(best.syncedLyrics).filter(c=>c.time<duration&&!/^(lyrics by|produced by|composed by)/i.test(c.text))
-  if(!cues.length)throw Error('Không tìm thấy mốc thời gian phù hợp.')
-  return {cues,source:'LRCLIB · '+clock(best.duration)+' · '+best.artistName,artist:best.artistName,title:best.trackName}
+  }).sort((a,b)=>rank(a)-rank(b))
+  for(const best of matches){
+    const cues=providerCues(best.syncedLyrics??'',best.lyricsfile)
+      .filter(c=>c.time<duration&&!/^(lyrics by|produced by|composed by)/i.test(c.text))
+    if(cues.some(c=>c.text))return {cues,source:'LRCLIB · '+clock(best.duration)+' · '+best.artistName,artist:best.artistName,title:best.trackName}
+  }
+  throw Error('Chưa có lời đồng bộ. Bạn có thể nhập tệp LRC hoặc chỉnh lời thủ công.')
 }
 export async function identify(file:File){
   const parts=file.name.replace(/\.[^.]+$/,'').split(/\s+[-–—]\s+/)
@@ -87,6 +75,8 @@ export class Features{
   pan:Float32Array
   beat:Float32Array
   wave:Float32Array
+  onsets:Float32Array
+  accents:ReturnType<typeof rhythm>
   channels:number
   constructor(data:AudioBuffer){
     this.channels=data.numberOfChannels
@@ -98,9 +88,15 @@ export class Features{
     const sub=this.channels>=6?channels[3]:null
     this.pan=new Float32Array(n);this.beat=new Float32Array(n);this.wave=new Float32Array(n)
     const k=1-Math.exp(-2*Math.PI*135/data.sampleRate)
-    let low=0,base=0,kick=0,balance=0
+    // Emphasize the center of the mix, roughly 270–3500 Hz. This is an
+    // onset hint only. Instrumental sounds can also occupy this band.
+    const hp=1-Math.exp(-2*Math.PI*270/data.sampleRate)
+    const lp=1-Math.exp(-2*Math.PI*3500/data.sampleRate)
+    const band=new Float32Array(n),bassLevel=new Float32Array(n)
+    this.onsets=new Float32Array(n)
+    let low=0,base=0,kick=0,balance=0,bass=0,mid=0
     for(let i=0;i<n;i++){
-      let l=0,r=0,b=0,peak=0
+      let l=0,r=0,b=0,peak=0,power=0
       const start=Math.floor(i*step),end=Math.min(data.length,Math.floor((i+1)*step))
       for(let j=start;j<end;j++){
         let a=left[j],d=right[j]
@@ -110,26 +106,45 @@ export class Features{
         a+=center;d+=center
         l+=a*a;r+=d*d
         low+=k*((a+d)*.5+(sub?sub[j]*.5:0)-low)
+        const mono=(a+d)*.5
+        bass+=hp*(mono-bass)
+        mid+=lp*(mono-bass-mid)
+        power+=mid*mid
         b+=low*low;peak=Math.max(peak,Math.abs(a),Math.abs(d))
       }
       this.wave[i]=.34*peak+.66*Math.sqrt((l+r)/(2*step))
       const energy=Math.sqrt(b/step)
+      bassLevel[i]=energy
+      band[i]=Math.max(0,Math.sqrt(power/step)-energy*.39)
       base+=.064*(energy-base)
       kick=Math.max(kick*.91,clamp((energy-base)*5))
       balance+=.085*(clamp((r-l)/(r+l+.16)*3,-1,1)-balance)
       this.beat[i]=kick;this.pan[i]=balance
     }
-  }
-  get(t:number){
-    // Interpolate a short triangular window to keep stereo transients from
-    // snapping the camera sideways while retaining fast bass accents.
-    const tick=t*100
-    let pan=0,beat=0
-    for(let i=Math.floor(tick)-9;i<=Math.ceil(tick)+9;i++){
-      const distance=Math.abs(tick-i)
-      pan+=(this.pan[i]||0)*Math.max(0,10-distance)/100
-      beat+=(this.beat[i]||0)*Math.max(0,4-distance)/16
+    this.accents=rhythm(bassLevel,this.wave)
+    // Require a sustained rise relative to the previous 40 ms. Reject
+    // isolated clicks, steady accompaniment and near-silence.
+    for(let i=4;i+4<n;i++){
+      const before=(band[i-4]+band[i-3]+band[i-2]+band[i-1])*.25
+      const attack=(band[i]+band[i+1])*.5
+      const after=(band[i+2]+band[i+3]+band[i+4])/3
+      const level=Math.min(attack,after*1.35)
+      if(level<.003||band[i]<level*.45||band[i]<=band[i-1])continue
+      this.onsets[i]=clamp((level-before)/(level+.003))
     }
-    return {beat,pan}
+  }
+  get(t:number,softness:number){
+    // Read symmetric windows in audio time. The visual response is identical
+    // when playing, seeking or exporting, with no accumulated filter lag.
+    const tick=t*100,panRadius=10+10*softness,beatRadius=4+6*softness
+    let pan=0,beat=0
+    for(let i=Math.floor(tick-panRadius);i<=tick+panRadius;i++){
+      const distance=Math.abs(tick-i)
+      pan+=(this.pan[i]||0)*Math.max(0,panRadius-distance)
+      beat+=(this.beat[i]||0)*Math.max(0,beatRadius-distance)
+    }
+    const i=Math.floor(tick),f=tick-i
+    const sample=(v:Float32Array)=>(v[i]||0)*(1-f)+(v[i+1]||0)*f
+    return {drop:sample(this.accents.drops),energy:sample(this.accents.energy),beat:Math.max(sample(this.accents.beats),beat/(beatRadius*beatRadius)),pan:pan/(panRadius*panRadius)}
   }
 }

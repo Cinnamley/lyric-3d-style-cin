@@ -1,9 +1,11 @@
+import { crossing, entrance, followWords, progress, smooth } from './easing'
 import { Camera } from './camera'
 import { Euler, Vector3 } from 'three'
 import { buffer, clamp, Ctx, flare, random, sky, tau } from './art'
-import type { Cue, Meter } from './track'
+import type { Meter } from './track'
+import type { TimedCue, WordSpan } from './lyrics'
 
-export const defaults={style:0,motion:72,glow:80,crt:38,spatial:true}
+export const defaults={style:3,motion:72,smoothness:78,glow:80,crt:38,spatial:true}
 export const fx={...defaults}
 const {sin,cos,min,max}=Math
 const ease=(a:number)=>clamp(a)**2*(3-2*clamp(a))
@@ -19,9 +21,10 @@ function width(c:Ctx,s:string){
   return widths.get(s)!
 }
 function type(c:Ctx,word:string,x:number,y:number,size:number,rotation=0,ratio=1){
-  c.save();c.translate(x,y);c.rotate(rotation);c.scale(ratio,1)
-  c.font=size+font;c.textAlign='center'
-  c.fillStyle='#fff9ff';c.fillText(word,0,size*.255);c.restore()
+  // Keep one font size in the browser's glyph cache while the camera moves.
+  c.save();c.translate(x,y);c.rotate(rotation);c.scale(ratio*size/160,size/160)
+  c.font='160'+font;c.textAlign='center'
+  c.fillStyle='#fff9ff';c.fillText(word,0,40.8);c.restore()
 }
 function arcText(c:Ctx,text:string,y:number,size:number,r:number,enter:number,t:number){
   const opacity=c.globalAlpha
@@ -46,14 +49,15 @@ function ornament(c:Ctx,x:number,y:number,s:number){
 // A single word clock serves both rows of a line and every point on the ring.
 // Once a word has entered, it stays with its group until the camera moves on.
 function wordMotion(shot:Shot,i:number,t:number){
-  const {start,end,words}=shot
-  const n=words.length
-  const span=end-start
-  const step=span/n
-  const at=start+i*step
-  const rise=min(.38,step*.7)
-  const enter=start===0&&i===0?1:ease((t-at)/rise)
-  return {alpha:enter,scale:.74+.26*enter,drift:1-enter}
+  const span=shot.spans?.[i]
+  if(span)return entrance(t,span.start,span.end-span.start,fx.smoothness/100)
+  const step=(shot.end-shot.start)/shot.words.length,at=shot.start+i*step
+  const enter=at===0?1:smooth((t-at)/min(.38,step*.7))
+  return {alpha:enter,scale:.85+.15*enter,drift:1-enter}
+}
+
+function wordPosition(shot:Shot,t:number,u:number){
+  return shot.spans?followWords(shot.spans,t,fx.smoothness/100):u*shot.words.length-.5
 }
 
 function lineRow(c:Ctx,shot:Shot,first:number,last:number,t:number,y:number,em:number,r:number){
@@ -63,21 +67,23 @@ function lineRow(c:Ctx,shot:Shot,first:number,last:number,t:number,y:number,em:n
   const total=advances.reduce((a,b)=>a+b,0)+gap*(words.length-1)
   const size=min(em,742/total)
   const states=words.map((_,i)=>wordMotion(shot,first+i,t))
-  const visible=states.reduce((sum,s,i)=>sum+Math.sqrt(s.alpha)*(advances[i]+gap),0)
-  // Keep the revealed words on the same arc. New words enter from the right.
-  let x=-.5*size*(visible-gap)
+  // Allocate full word slots before reveal. Only a gentle continuous pan
+  // recenters the row, so a long new word cannot shove earlier letters.
+  const lastSpan=shot.spans?.[last-1]
+  const pan=lastSpan&&words.length>1?1-progress(t,shot.spans![first].start,lastSpan.start,.24):0
+  let x=-.5*size*total+min(84,.16*size*total)*pan
   for(let i=0;i<words.length;i++){
     const {alpha,scale,drift}=states[i]
+    const advance=(advances[i]+gap)*size
+    const a=(x+.5*advance-.5*gap*size+size*.09*drift)/r
+    x+=advance
     if(!alpha)continue
-    const advance=(advances[i]+gap)*size*Math.sqrt(alpha)
-    const a=(x+.5*advance-.5*gap*size+size*.42*drift)/r
     c.save()
-    c.translate(r*sin(a),y+r*(1-cos(a)))
-    c.rotate(a)
+    c.translate(r*sin(a),y+r*(1-cos(a))+size*.135*drift)
+    c.rotate(a-.055*drift)
     c.globalAlpha*=alpha
     arcText(c,words[i],0,size*scale,r,1,t+i*.21)
     c.restore()
-    x+=advance
   }
 }
 function lettering(c:Ctx,shot:Shot,t:number,u:number,hero:boolean,roll:number){
@@ -86,7 +92,7 @@ function lettering(c:Ctx,shot:Shot,t:number,u:number,hero:boolean,roll:number){
   const bottom=words.length>split
   const drift=sin(t*.73)
   c.save()
-  const travel=u-.5
+  const travel=(u-.5)*min(1,(shot.end-shot.start+shot.lead+shot.tail)/1.5)
   c.translate(hero?68*sin(t*1.1):-(bottom?245:424)*travel,hero?34*sin(t*.95):84*sin(travel*5))
   c.rotate(-.12+.07*drift-.51*roll-(hero?0:.89)*travel)
   const scale=hero?1+.115*sin(t*1.33):.99+.21*sin(travel*4.6)
@@ -116,7 +122,7 @@ function lettering(c:Ctx,shot:Shot,t:number,u:number,hero:boolean,roll:number){
 // Soft monotonic position mapping. Unlike a clamped ease, its derivative stays
 // positive even when the camera passes directly through a word's focal plane.
 function glide(x:number){
-  return x-.36*sin(tau*x)/tau
+  return x-(.16-.00135*fx.smoothness)*sin(tau*x)/tau
 }
 function opening(c:Ctx,cam:Camera,time:number,t:number,pulse:number,frames:Frame[]){
   const alpha=c.globalAlpha
@@ -149,7 +155,8 @@ function orbit(c:Ctx,cam:Camera,shot:Shot,u:number,elapsed:number,t:number,pulse
   const {words}=shot
   const opacity=c.globalAlpha,n=words.length
   const step=tau/max(3,n)
-  const travel=full?elapsed*.96:step*((n-.24)*u-.34)
+  const travel=full?elapsed*.96:step*(shot.spans?wordPosition(shot,t,u):(n-.24)*u-.34)
+  const segments=Math.ceil(156/n)
   const radius=full?315:436+52*sin(t*1.35)
   const foreshorten=full?.69+.15*sin(t*.84):.78+.105*cos(t*1.25)
   const lift=full?0:radius*foreshorten-97+sin(t*1.72)*64
@@ -175,8 +182,8 @@ function orbit(c:Ctx,cam:Camera,shot:Shot,u:number,elapsed:number,t:number,pulse
     const next=coords[(i+1)%n]
     const start=coords[i].a+coords[i].gap,end=next.a+(i===n-1?tau:0)-next.gap
     c.beginPath()
-    for(let j=0;j<=68;j++){
-      const p=point(start+(end-start)*j/68)
+    for(let j=0;j<=segments;j++){
+      const p=point(start+(end-start)*j/segments)
       c.lineTo(p.x,p.y)
     }
     c.stroke()
@@ -231,7 +238,6 @@ function layeredFrame(c:Ctx,points:FramePoint[],paint:PaintText,weight:number,al
   }
   pass(false)
   c.save()
-  c.shadowColor='#070311';c.shadowBlur=4
   paint()
   c.restore()
   pass(true)
@@ -271,7 +277,7 @@ function lineFrame(c:Ctx,cam:Camera,shot:Shot,t:number,u:number,paint:PaintText)
   const shape=shot.lineFrame
   if(shape==='none'){paint();return}
   const n=outlineSides[shape]
-  const k=t*.76+shot.start*.47+u*.88
+  const k=t*.76+shot.start*.47+u*min(.64,(shot.end-shot.start)*.32)
   const pitch=.7*sin(k*1.21+.63)
   const yaw=1.09*cos(k*1.36)
   const rotation=new Euler(pitch,yaw,-cam.roll*.55+.24*sin(k*.9),'ZXY')
@@ -310,7 +316,7 @@ function wordFrame(c:Ctx,shape:Frame,x:number,y:number,angle:number,scale:number
 function fly(c:Ctx,cam:Camera,shot:Shot,u:number,t:number,pulse:number,glitch:boolean){
   const {words,frames}=shot
   const opacity=c.globalAlpha
-  const position=glide(u*words.length-.5)
+  const position=glide(wordPosition(shot,t,u))
   const pts=words.map((word,i)=>{
     const d=i-position
     const distance=Math.sqrt(d*d+.19)-.435
@@ -320,14 +326,16 @@ function fly(c:Ctx,cam:Camera,shot:Shot,u:number,t:number,pulse:number,glitch:bo
     return {word,i,d,p}
   }).sort((a,b)=>b.p.z-a.p.z)
   for(const {word,i,d,p} of pts){
-    const visibility=ease((d+2.2)/1.16)*ease((1.29-d)/1.01)
+    const reveal=shot.spans?wordMotion(shot,i,t).alpha:1
+    const leave=smooth((-d-.32)/.9)
+    const visibility=reveal*(1-.62*leave)*ease((d+2.2)/1.16)*ease((1.29-d)/1.01)
     if(!visibility)continue
-    const size=min(207,637/width(c,word))*p.scale*(1+pulse*.064)
+    const scale=p.scale*(1+pulse*.064)*(1-.22*leave)
+    const size=min(207,637/width(c,word))*scale
     const angle=cam.roll*.44+.39*d+.16*sin(t*1.75+i*4)
     c.globalAlpha=opacity*visibility
     const shape=frames[i]
     if(shape&&shape!=='none'){
-      const scale=p.scale*(1+pulse*.064)
       const framedSize=min(size,438*scale/width(c,word))
       wordFrame(c,shape,p.x,p.y,angle,scale,framedSize*width(c,word)/scale,t,i*1.87+shot.start,()=>{
         type(c,word,p.x,p.y,framedSize,angle)
@@ -348,21 +356,103 @@ for(let y=0;y<192;y++)for(let x=0;x<192;x++){
   texture.fillRect(x,y,1,1)
 }
 
-type Layout='title'|'opening'|'arc'|'card'|'orbit'|'fly'|'glitch'
-type Shot={start:number,end:number,layout:Layout,words:string[],lead:number,tail:number,frames:Frame[],lineFrame:Frame}
-export function timeline(cues:Cue[],title:string,duration:number,style:number){
+// Cinematic scenes share a moving focus plane. Integrate the shutter along
+// the projected path rather than blending unrelated frames across a seek.
+function cinema(c:Ctx,cam:Camera,shot:Shot,t:number,meter:Meter,motion:number){
+  const opacity=c.globalAlpha
+  const travel=(time:number)=>wordPosition(shot,time,0)
+  const mode=shot.layout
+  function point(d:number,time:number,strand=0){
+    const a=d*1.36+time*.62+strand*Math.PI
+    if(mode==='tunnel')return cam.project(96*sin(d*1.4+time*.65),57*cos(a),d*455)
+    if(mode==='helix')return cam.project(d*300,125*sin(a),156*cos(a)+Math.abs(d)*156)
+    if(mode==='layers')return cam.project(338*d,110*sin(a),Math.abs(d)*346-60*cos(time))
+    return cam.project(398*sin(d*.83),136*sin(d*1.04+time*.81),300*(1-cos(d*.89)))
+  }
+  const pos=travel(t)
+  c.save()
+  c.lineWidth=1.55+meter.beat
+  c.strokeStyle='#c5a4ff'
+  if(mode==='tunnel'){
+    for(let j=0;j<13;j++){
+      const z=((j*172-t*150*motion+2300)%2236+2236)%2236
+      const p=cam.project(0,0,z-410)
+      c.globalAlpha=opacity*.45*sin(Math.PI*z/2236)**2
+      c.beginPath();c.ellipse(p.x,p.y,415*p.scale,277*p.scale,cam.roll*.42+t*.16+z*.0006,0,tau);c.stroke()
+    }
+  }else if(mode==='layers'){
+    for(let i=0;i<6;i++){
+      const p=cam.project(340*cos(i*2.4+t*.36),195*sin(i*2.4+t*.36),i*145-180)
+      c.save();c.translate(p.x,p.y);c.rotate(cam.roll*.4+.16*t+i*.32)
+      c.globalAlpha=opacity*.22;c.strokeRect(-155*p.scale,-90*p.scale,310*p.scale,180*p.scale);c.restore()
+    }
+  }else{
+    const strands=mode==='helix'?2:1
+    for(let k=0;k<strands;k++){
+      c.beginPath()
+      for(let j=-54;j<=54;j++){
+        const p=point(j/18,t,k)
+        c.lineTo(p.x,p.y+67*p.scale)
+      }
+      c.globalAlpha=opacity*.36;c.stroke()
+    }
+    if(strands===2)for(let j=-10;j<=10;j++){
+      const d=j*.24-(pos%.24),a=point(d,t),b=point(d,t,1)
+      c.globalAlpha=opacity*.16;c.beginPath();c.moveTo(a.x,a.y+67*a.scale);c.lineTo(b.x,b.y+67*b.scale);c.stroke()
+    }
+  }
+  c.restore()
+  const shutter=.022*motion
+  const previous=travel(t-shutter)
+  const items=shot.words.map((word,i)=>{
+    const d=i-pos
+    return {word,i,d,p:point(d,t)}
+  }).sort((a,b)=>b.p.z-a.p.z)
+  for(const {word,i,d,p} of items){
+    const state=wordMotion(shot,i,t)
+    const focus=smooth(1-Math.abs(d)/1.14)
+    const alpha=opacity*state.alpha*smooth(1-Math.abs(d)/1.7)*(.22+.78*focus)
+    if(alpha<.002)continue
+    const size=min(155,492/width(c,word))*state.scale*p.scale*(.72+.28*focus)
+    const before=point(i-previous,t-shutter)
+    const dx=clamp(before.x-p.x,-35,35),dy=clamp(before.y-p.y,-35,35)
+    const blur=(1-focus)*min(6,Math.abs(p.z)*.011+1.2)
+    const angle=.34*cam.roll+.11*sin(t+i)
+    c.save()
+    if(blur>.65)c.filter='blur('+blur.toFixed(1)+'px)'
+    const streak=clamp(Math.hypot(dx,dy)/25)*.35
+    if(streak>.03)for(let j=4;j>0;j--){
+      c.globalAlpha=alpha*streak*(5-j)/10
+      type(c,word,p.x+dx*j/4,p.y+dy*j/4,size,angle)
+    }
+    c.globalAlpha=alpha*(1-streak*.54)
+    type(c,word,p.x,p.y,size,angle)
+    c.restore()
+  }
+}
+
+type Layout='curve'|'tunnel'|'helix'|'layers'|'title'|'opening'|'arc'|'card'|'orbit'|'fly'|'glitch'
+type Shot={start:number,end:number,layout:Layout,words:string[],spans?:WordSpan[],lead:number,tail:number,frames:Frame[],lineFrame:Frame}
+export function timeline(cues:TimedCue[],title:string,duration:number,style:number,drops?:Float32Array){
   const list:Shot[]=[]
   const split=(s:string)=>(s.trim().toLowerCase()||'♪').split(/\s+/)
   const name=split(title)
   const lineShapes:Frame[]=["square","hexagon","diamond","circle","triangle"]
   let lineIndex=0
-  function add(start:number,end:number,layout:Layout,words:string[]){
+  function add(start:number,end:number,layout:Layout,words:string[],spans?:WordSpan[]){
     if(end<=start)return
     const lineFrame=layout==='arc'?lineShapes[lineIndex++%lineShapes.length]:'none'
-    list.push({start,end,layout,words,lead:0,tail:0,frames:[],lineFrame})
+    list.push({start,end,layout,words,spans,lead:0,tail:0,frames:[],lineFrame})
   }
   function rest(start:number,end:number){
     if(end<=start)return
+    // Avoid flashing the song title between a line marker and a slightly
+    // later first word. Real instrumental breaks retain their title shot.
+    if(end-start<.65&&cues.length){
+      const previous=list.at(-1)
+      if(previous)previous.end=end
+      if(previous||end<duration)return
+    }
     if(style===1)add(start,end,'orbit',name)
     else if(style===2){
       const count=Math.ceil((end-start)/4)
@@ -372,40 +462,51 @@ export function timeline(cues:Cue[],title:string,duration:number,style:number){
       add(2.55,end,'opening',name)
     }else add(start,end,'title',name)
   }
-  function lyrics(start:number,end:number,words:string[],index:number){
-    const length=end-start
-    if(style!==0){add(start,end,style===1?'orbit':'glitch',words);return}
+  function lyrics(spans:WordSpan[],end:number,index:number){
+    const start=spans[0].start,length=end-start
+    const words=spans.map(w=>w.text.toLowerCase())
+    const vocal=spans.at(-1)!.end-start
+    // Use a stable row when the camera would otherwise need several
+    // full-width sweeps in a fraction of a second.
+    const rapid=words.length>1&&vocal/words.length<.155
+    if(style===3){
+      const scene=(drops?.[Math.round(start*100)]??0)>.52?'tunnel':(['curve','tunnel','helix','layers'] as const)[index%4]
+      add(start,end,rapid?'arc':scene,words,spans);return
+    }
+    if(style!==0){add(start,end,style===1?'orbit':rapid?'arc':'glitch',words,spans);return}
+    if(rapid||length<.45){add(start,end,'arc',words,spans);return}
     if(words.join(' ')==='you know i do it all the time'&&length>1.2){
-      const hit=start+.62
-      add(start,hit,'arc',words.slice(0,5))
-      add(hit,end,(['orbit','arc','fly'] as const)[index%3],words.slice(5))
+      const hit=spans[5].start
+      add(start,hit,'arc',words.slice(0,5),spans.slice(0,5))
+      add(hit,end,(['orbit','arc','fly'] as const)[index%3],words.slice(5),spans.slice(5))
       return
     }
     const layout=(['card','orbit','fly','arc','orbit','arc','fly','orbit'] as const)[index%8]
-    if(layout==='card'&&words.length>1&&length>=1.6){
-      const turn=start+Math.min(.94,length*.3)
-      add(start,turn,'card',[words[0]])
-      add(turn,end,'fly',words.slice(1))
-    }else add(start,end,layout==='card'&&words.length>1?'arc':layout,words)
+    if(layout==='card'&&words.length>1&&length>=1.6&&spans[1].start-start>=.52){
+      const turn=spans[1].start
+      add(start,turn,'card',[words[0]],[spans[0]])
+      add(turn,end,'fly',words.slice(1),spans.slice(1))
+    }else add(start,end,layout==='card'&&words.length>1?'arc':layout,words,spans)
   }
   let cursor=0
-  cues.forEach((cue,i)=>{
-    const start=clamp(cue.time,0,duration),next=min(cues[i+1]?.time??duration,duration)
-    if(!cue.text.trim()||start>=next)return
+  cues.forEach(({spans},i)=>{
+    if(!spans.length)return
+    const start=spans[0].start,next=min(cues[i+1]?.time??duration,duration)
     rest(cursor,start)
-    const words=split(cue.text),count=Math.ceil(words.length/8)
-    const end=next-start>6.8?start+6.2:next
+    const count=Math.ceil(spans.length/8)
+    const end=next-start>6.8?min(next,spans.at(-1)!.end+1.15):next
     for(let j=0;j<count;j++){
-      const part=words.slice(Math.round(j*words.length/count),Math.round((j+1)*words.length/count))
-      lyrics(start+(end-start)*j/count,start+(end-start)*(j+1)/count,part,i+j)
+      const from=Math.round(j*spans.length/count),to=Math.round((j+1)*spans.length/count)
+      lyrics(spans.slice(from,to),spans[to]?.start??end,i+j)
     }
     cursor=end
   })
   rest(cursor,duration)
+  if(list.length&&list[0].start>0)list[0].lead=min(.32,list[0].start)
   for(let i=1;i<list.length;i++){
     const prev=list[i-1],now=list[i]
     const short=min(prev.end-prev.start,now.end-now.start)
-    prev.tail=now.lead=min(.42,short*.38)
+    prev.tail=now.lead=min(.52,short*.46)
   }
   // Assign once per timeline, never per frame. Count the existing square too.
   let singles=0,framed=0,variant=0
@@ -425,23 +526,26 @@ export function timeline(cues:Cue[],title:string,duration:number,style:number){
 
 export class Director{
   c:Ctx
-  bloom=buffer(320,180)
+  bloom=buffer(256,144)
+  haze=buffer(128,72)
+  strips=buffer(1,1)
   mask:CanvasPattern
   private shots:Shot[]=[]
-  private last?:{cues:Cue[],title:string,duration:number,style:number}
+  private last?:{cues:TimedCue[],title:string,duration:number,style:number,drops?:Float32Array}
   constructor(canvas:HTMLCanvasElement){
     this.c=canvas.getContext('2d',{alpha:false})!
     this.mask=this.c.createPattern(texture.canvas,'repeat')!
   }
-  draw(time:number,meter:Meter,cues:Cue[],_index:number,title:string,duration:number){
+  draw(time:number,meter:Meter,cues:TimedCue[],title:string,duration:number,drops?:Float32Array){
     const c=this.c,{width:w,height:h}=c.canvas
     const motion=fx.motion/72,style=fx.style
     const t=time,pan=fx.spatial?meter.pan:0,pulse=meter.beat*motion
-    if(this.last?.cues!==cues||this.last.title!==title||this.last.duration!==duration||this.last.style!==style){
-      this.shots=timeline(cues,title,duration,style)
-      this.last={cues,title,duration,style}
+    if(this.last?.cues!==cues||this.last.title!==title||this.last.duration!==duration||this.last.style!==style||this.last.drops!==drops){
+      this.shots=timeline(cues,title,duration,style,drops)
+      this.last={cues,title,duration,style,drops}
     }
-    const cam=new Camera(time,motion,pan,meter.beat)
+    const softness=fx.smoothness/100
+    const cam=new Camera(time,motion,pan,meter.beat,softness,meter.drop,meter.energy)
     c.save();c.translate(w/2,h/2)
     sky(c,w,h,time,motion,pulse,fx.glow/80,cam)
     const fit=min(w/1080,h/720)
@@ -449,10 +553,9 @@ export class Director{
     // Each shared boundary defines one displacement for BOTH shots. The two
     // positions differ by the spacing between them, with matching velocities.
     function transfer(at:number,window:number,side:number){
-      const v=side*.5*(1-Math.tanh(side*(time-at)/window*1.15))
-      const distance=motion*(300+window*630)
+      const distance=motion*(1+.22*meter.drop)*crossing(time,at,window,side,softness)
       const turn=.72*sin(at*1.52)-.19
-      return {x:v*distance*sin(turn),y:v*distance*cos(turn),z:v*distance*.4}
+      return {x:distance*sin(turn),y:distance*cos(turn),z:distance*.32}
     }
     for(const shot of this.shots){
       const {start,end,layout,words,lead,tail}=shot
@@ -461,13 +564,18 @@ export class Director{
       const exit=tail?ease((time-end+tail)/(2*tail)):ease(1-(end-time)/min(.55,(end-start)*.36))
       const opacity=enter*(1-exit)
       if(!opacity)continue
-      const u=(time-start+lead)/(end-start+lead+tail)
+      const u=progress(time,start-lead,end+tail,min(.32,(end-start)*.4)*(.3+.7*softness))
       const a=lead?transfer(start,lead,1):{x:0,y:0,z:0}
       const b=transfer(end,tail||.42,-1)
       cam.origin(a.x+b.x,a.y+b.y,a.z+b.z)
       c.save()
       c.globalAlpha=opacity
       switch(layout){
+        case 'curve':
+        case 'tunnel':
+        case 'layers':
+        case 'helix':
+          cinema(c,cam,shot,t,meter,motion);break
         case 'title':
         case 'arc':
           lineFrame(c,cam,shot,t,u,()=>{
@@ -479,7 +587,8 @@ export class Director{
         case 'orbit': orbit(c,cam,shot,u,time-start+lead,t,pulse,style===1);break
         case 'card':
           cam.plane(c,(u-.5)*152,(.5-u)*110,186*(u-.5))
-          card(c,words[0],.1+.86*u,t,pulse)
+          c.globalAlpha*=wordMotion(shot,0,t).alpha
+          card(c,words[0],.19+.64*progress(t,start,end,.15+.21*softness),t,pulse)
           break
         case 'glitch':
         case 'fly': fly(c,cam,shot,u,t,pulse,layout==='glitch');break
@@ -493,30 +602,44 @@ export class Director{
     const c=this.c,{width:w,height:h}=c.canvas
     c.save()
     if(glow){
-      const b=this.bloom
-      if(b.canvas.width!==w/4||b.canvas.height!==h/4){b.canvas.width=w/4;b.canvas.height=h/4}
-      b.drawImage(c.canvas,0,0,w/4,h/4)
-      b.globalCompositeOperation='multiply';b.fillStyle='#b281ff';b.fillRect(0,0,w/4,h/4)
-      b.globalCompositeOperation='source-over'
-      c.globalCompositeOperation='screen'
-      b.globalCompositeOperation='copy'
-      b.filter='blur(2.5px)';b.drawImage(b.canvas,0,0)
-      c.globalAlpha=clamp(.84*glow);c.drawImage(b.canvas,0,0,w,h)
-      b.filter='blur(7.5px)';b.drawImage(b.canvas,0,0)
-      c.globalAlpha=clamp(.54*glow);c.drawImage(b.canvas,0,0,w,h)
-      b.filter='none';b.globalCompositeOperation='source-over';c.globalCompositeOperation='source-over'
-    }
-    if(crt||glitch){
-      const r=random(Math.floor(t*22))
-      c.globalAlpha=.28*crt
-      c.drawImage(c.canvas,crt*6,0)
-      if(glitch||r()<.035*crt){
-        c.globalAlpha=glitch?.72:.26
-        for(let i=0;i<(glitch?21:5);i++){
-          const y=r()*h,strip=r()*h*.032+1
-          c.drawImage(c.canvas,0,y,w,strip,(r()-.5)*(glitch?55+beat*46:20),y,w,strip)
-        }
+      // Compose both halos offscreen. Only one full-size blend per frame.
+      const b=this.bloom,d=this.haze
+      const bw=Math.round(w/5),bh=Math.round(h/5)
+      if(b.canvas.width!==bw||b.canvas.height!==bh){
+        b.canvas.width=bw;b.canvas.height=bh
+        d.canvas.width=Math.round(bw/2);d.canvas.height=Math.round(bh/2)
       }
+      b.drawImage(c.canvas,0,0,bw,bh)
+      b.globalCompositeOperation='multiply';b.fillStyle='#b281ff';b.fillRect(0,0,bw,bh)
+      b.globalCompositeOperation='source-over'
+      d.globalCompositeOperation='copy'
+      d.filter='blur(2.4px)';d.drawImage(b.canvas,0,0,d.canvas.width,d.canvas.height)
+      b.globalCompositeOperation='copy'
+      b.filter='blur(1.85px)';b.drawImage(b.canvas,0,0)
+      b.filter='none';b.globalCompositeOperation='lighter'
+      b.globalAlpha=.68;b.drawImage(d.canvas,0,0,bw,bh)
+      b.globalAlpha=1;b.globalCompositeOperation='source-over'
+      c.globalCompositeOperation='lighter'
+      c.globalAlpha=clamp(.78*glow);c.drawImage(b.canvas,0,0,w,h)
+      c.globalCompositeOperation='source-over'
+    }
+    if(glitch){
+      // A single snapshot avoids serializing the whole canvas for each stripe.
+      const src=this.strips
+      if(src.canvas.width!==w||src.canvas.height!==h){src.canvas.width=w;src.canvas.height=h}
+      src.drawImage(c.canvas,0,0)
+      const strength=1-.54*fx.smoothness/100
+      for(let i=0;i<14;i++){
+        const phase=i*7.31+t*(3.9+i%4)
+        const y=h*(i+.42+.36*sin(phase*.47))/14
+        const strip=1+h*(.008+.013*(1+cos(phase*.83)))
+        const envelope=.5+.5*sin(phase)
+        const x=strength*(25+beat*22)*sin(phase*1.8)*envelope
+        c.globalAlpha=.18+.46*envelope
+        c.drawImage(src.canvas,0,y,w,strip,x,y,w,strip)
+      }
+    }
+    if(crt){
       c.globalAlpha=crt;c.fillStyle=this.mask;c.fillRect(0,0,w,h)
     }
     c.restore()

@@ -54,8 +54,13 @@
         <div class="actions">
           <button class="outline" id="search"><i data-lucide="search"></i>LRCLIB</button>
           <button class="outline" id="edit"><i data-lucide="pencil"></i>Chỉnh lời</button>
+          <button class="outline" id="saveLrc" title="Lưu LRC từng từ" aria-label="Lưu LRC từng từ" disabled><i data-lucide="download"></i></button>
         </div>
         <div id="source"></div>
+        <div id="timing" hidden>
+          <span id="syncInfo"></span>
+          <label title="Dịch nhẹ các mốc ước lượng đến gần lúc âm thanh bắt đầu rõ hơn"><input id="align" type="checkbox" checked> Bám âm thanh</label>
+        </div>
         <div id="lines"></div>
       </div>
     </aside>
