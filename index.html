@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="theme-color" content="#0c0c10" />
+<title>Orbita — Lyric Studio</title>
+</head>
+<body>
+<header>
+  <div class="shell top">
+    <div class="brand">
+      <svg viewBox="0 0 48 48" width="40" height="40" fill="none" aria-hidden="true">
+        <g transform="rotate(-36 24 24)" stroke="currentColor" stroke-width="2.5">
+          <ellipse cx="24" cy="24" rx="24" ry="8"/><ellipse cx="24" cy="24" rx="16" ry="16"/>
+        </g>
+        <path d="M24 12Q25 23 35 24Q25 25 24 36Q23 25 13 24Q23 23 24 12" fill="currentColor"/>
+      </svg>Orbita<span>Lyric Studio</span>
+    </div>
+    <nav>
+      <button class="outline" id="open"><i data-lucide="folder-open"></i>Mở nhạc</button>
+      <input id="music" type="file" accept="audio/*,.mp3,.flac,.opus,.m4a,.wav" hidden>
+      <button class="primary" id="export"><i data-lucide="download"></i>Xuất video</button>
+    </nav>
+  </div>
+</header>
+<main class="shell">
+  <section class="studio">
+    <div id="stage">
+      <canvas id="screen" width="1280" height="720" aria-label="Xem trước hiệu ứng lời nhạc"></canvas>
+      <label class="glass ratio"><i data-lucide="proportions"></i><span id="aspect">16:9</span><i data-lucide="chevron-down"></i>
+        <select aria-label="Tỉ lệ khung hình" id="format"><option>16:9</option><option>9:16</option><option>1:1</option><option>4:3</option></select>
+      </label>
+      <button class="glass" id="expand" title="Toàn màn hình (F)" aria-label="Toàn màn hình"><i data-lucide="maximize"></i></button>
+      <button class="glass" id="bigplay" aria-label="Phát"><i data-lucide="play"></i></button>
+    </div>
+    <aside>
+      <div class="tabs">
+        <button id="fxTab" aria-pressed="true"><i data-lucide="sliders-horizontal"></i>Hiệu ứng</button>
+        <button id="textTab" aria-pressed="false"><i data-lucide="captions"></i>Lời bài hát</button>
+      </div>
+      <div id="fx" class="content">
+        <div class="stylebox">
+          <div class="heading">Phong cách<button id="reset" class="icon" aria-label="Đặt lại hiệu ứng" title="Đặt lại hiệu ứng"><i data-lucide="rotate-ccw"></i></button></div>
+          <div class="styles" id="styles"></div>
+        </div>
+        <div class="controlset" id="controls"></div>
+        <label class="spatial"><span class="phones"><i data-lucide="headphones"></i></span>
+          <span>Spatial Audio<small id="type">Theo hướng âm thanh</small></span>
+          <input type="checkbox" role="switch" id="spatial" checked><span class="toggle"></span>
+        </label>
+      </div>
+      <div id="lyrics" class="content" hidden>
+        <div class="actions">
+          <button class="outline" id="search"><i data-lucide="search"></i>LRCLIB</button>
+          <button class="outline" id="edit"><i data-lucide="pencil"></i>Chỉnh lời</button>
+        </div>
+        <div id="source"></div>
+        <div id="lines"></div>
+      </div>
+    </aside>
+  </section>
+  <section class="player">
+    <div class="transport">
+      <div class="song">
+        <canvas id="cover" width="220" height="220"></canvas>
+        <div><strong id="title">ALL THE TIME</strong><small id="artist">femtanyl</small></div>
+      </div>
+      <div class="buttons">
+        <button id="prev" aria-label="Câu trước" title="Câu trước (←)"><i data-lucide="skip-back"></i></button>
+        <button id="play" aria-label="Phát" title="Phát / Dừng (Space)"><i data-lucide="play"></i></button>
+        <button id="next" aria-label="Câu tiếp" title="Câu tiếp (→)"><i data-lucide="skip-forward"></i></button>
+      </div>
+      <div class="sound">
+        <button class="icon" id="mute" aria-label="Bật tắt âm thanh"><i data-lucide="volume-2"></i></button>
+        <input id="volume" type="range" aria-label="Âm lượng" value="72" />
+        <label class="speed"><span id="rate">1×</span><i data-lucide="chevron-down"></i><select id="speed" aria-label="Tốc độ phát">
+          <option>0.5</option><option>0.75</option><option selected>1</option><option>1.25</option><option>1.5</option><option>2</option>
+        </select></label>
+      </div>
+    </div>
+    <div class="timeline">
+      <time id="time">0:00</time>
+      <div id="seek">
+        <canvas id="wave"></canvas>
+        <div id="played"></div>
+        <div id="head"></div>
+        <input type="range" id="scrub" aria-label="Vị trí phát" min="0" max="169.273" step="0.01" value="0">
+      </div>
+      <time id="total">2:49</time>
+    </div>
+  </section>
+</main>
+<dialog id="modal"><form id="form">
+  <div class="heading"><h2 id="subject"></h2><button type="button" class="icon" id="close" aria-label="Đóng"><i data-lucide="x"></i></button></div>
+  <div id="body"></div>
+  <div class="actions"><button class="outline" id="cancel" type="button">Hủy</button><button id="submit" class="primary">Lưu</button></div>
+</form></dialog>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="/src/main.ts"></script>
+</body></html>
