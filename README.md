@@ -1,5 +1,11 @@
 # Orbita · Lyric Studio
 
+**[Mở Orbita trên GitHub Pages](https://cinnamley.github.io/lyric-3d-style-cin/)**
+
+Chọn **Mở nhạc** để dùng ngay trong trình duyệt.
+
+## Chạy trên máy
+
 Chạy npm ci rồi npm run dev và chọn **Mở nhạc** để dùng tệp của bạn. Repo không kèm nhạc hoặc video. Chạy npm run build để tạo Orbita.html dùng ngoại tuyến.
 
 ## Điều khiển
